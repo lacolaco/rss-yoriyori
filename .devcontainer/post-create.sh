@@ -35,6 +35,9 @@ touch /commandhistory/.bash_history
 # Download Gleam dependencies
 [ -f gleam.toml ] && gleam deps download || true
 
+# Install Node dependencies
+[ -f package-lock.json ] && npm ci || true
+
 # Set up git hooks
 if [ -d .githooks ]; then
   git config core.hooksPath .githooks
