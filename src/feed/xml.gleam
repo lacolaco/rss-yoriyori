@@ -1,24 +1,31 @@
-// feed/xml.gleam - XML木構造のヘルパー関数
+// feed/xml.gleam - XML木構造のヘルパー関数とパーサー
 //
-// xmlmでパースした木構造を操作するユーティリティ
+// fast-xml-parserでパースした木構造を操作するユーティリティ
 
 import gleam/list
 import gleam/option.{type Option}
 import gleam/string
-import xmlm.{type Tag, Attribute}
 
 /// 内部用XML木構造
 pub type XmlNode {
-  Element(tag: Tag, children: List(XmlNode))
+  Element(
+    name: String,
+    attributes: List(#(String, String)),
+    children: List(XmlNode),
+  )
   Text(String)
 }
+
+/// XML文字列をパースしてルート要素のXmlNodeを返す
+@external(javascript, "./xml_ffi.mjs", "parse")
+pub fn parse(xml: String) -> Result(XmlNode, String)
 
 /// 子要素から指定名の要素を探す
 pub fn find_element(children: List(XmlNode), name: String) -> Option(XmlNode) {
   children
   |> list.find(fn(node) {
     case node {
-      Element(tag, _) -> tag.name.local == name
+      Element(name: element_name, ..) -> element_name == name
       Text(_) -> False
     }
   })
@@ -31,7 +38,7 @@ pub fn get_text_content(
   name: String,
 ) -> Result(String, Nil) {
   case find_element(children, name) {
-    option.Some(Element(_, element_children)) -> {
+    option.Some(Element(children: element_children, ..)) -> {
       let text =
         element_children
         |> list.filter_map(fn(node) {
@@ -54,14 +61,15 @@ pub fn get_text_content(
 
 /// 属性リストから指定名の属性値を取得
 pub fn get_attribute(
-  attrs: List(xmlm.Attribute),
+  attrs: List(#(String, String)),
   name: String,
 ) -> Result(String, Nil) {
   attrs
   |> list.find_map(fn(attr) {
-    case attr {
-      Attribute(attr_name, value) if attr_name.local == name -> Ok(value)
-      _ -> Error(Nil)
+    let #(attr_name, value) = attr
+    case attr_name == name {
+      True -> Ok(value)
+      False -> Error(Nil)
     }
   })
 }

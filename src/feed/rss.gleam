@@ -16,7 +16,7 @@ pub type RssError {
 pub fn parse(rss_children: List(XmlNode)) -> Result(Feed, RssError) {
   case xml.find_element(rss_children, "channel") {
     option.None -> Error(ChannelNotFound)
-    option.Some(Element(_, channel_children)) -> {
+    option.Some(Element(children: channel_children, ..)) -> {
       let title =
         xml.get_text_content(channel_children, "title") |> result.unwrap("")
       let link =
@@ -29,7 +29,7 @@ pub fn parse(rss_children: List(XmlNode)) -> Result(Feed, RssError) {
         channel_children
         |> list.filter_map(fn(node) {
           case node {
-            Element(tag, children) if tag.name.local == "item" ->
+            Element(name: "item", children: children, ..) ->
               Ok(parse_item(children))
             _ -> Error(Nil)
           }

@@ -1,52 +1,42 @@
 # rss-yoriyori
 
-複数のRSS/Atomフィードを1つに集約するGleam製フィードアグリゲーター。
+複数のRSS/Atomフィードを1つに集約するGleam（JavaScriptターゲット）製フィードアグリゲーター。Cloudflare WorkersとR2上で動作する。
 
 ## 機能
 
-- RSS 2.0 / Atom フィードの自動判定・パース
-- 複数フィードの統合（日付降順ソート、件数制限）
-- S3互換ストレージへの出力（GCS/MinIO対応）
-- Cloud Scheduler による定期実行
-- カスタムドメイン対応
+- RSS 2.0/Atomフィードの自動判定・パース
+- 複数フィードの統合（日付降順ソート、件数制限、経過日数フィルタ）
+- Cloudflare R2への出力（`feed.xml`）
+- Cloudflare Workers Cron Triggerによる定期実行（10分毎）
 
-## エンドポイント
+## エンドポイント・トリガー
 
-| パス | メソッド | 説明 |
-|------|----------|------|
-| `/health` | GET | ヘルスチェック |
-| `/feed.xml` | GET | 集約済みフィード取得 |
-| `/aggregate` | POST | フィード更新実行 |
+| パス / トリガー | メソッド | 説明 |
+|-----------------|----------|------|
+| `/health` | GET | ヘルスチェック（`200 OK`） |
+| `/feed.xml` | GET | 集約済みフィード取得（R2から配信） |
+| `*/10 * * * *` | Cron Trigger | 外部フィードの並列取得・統合・R2保存 |
 
 ## 開発
 
 ### 前提条件
 
-- [Docker](https://www.docker.com/)
-- [Dev Containers](https://containers.dev/) 対応エディタ（VS Code推奨）
-
-### ローカル開発
-
-```sh
-# devcontainer を起動後
-make up      # ビルド＆起動
-make logs    # ログ表示
-make down    # 停止
-```
+- Gleam 1.14.0
+- Node.js 22以上/npm
 
 ### テスト
 
 ```sh
-make test    # Docker Compose経由で実行（MinIO統合テスト含む）
+npm ci
+make test    # Gleamテスト (JS) + Workerテストを実行
 ```
 
-> **注意**: `gleam test` ではなく `make test` を使用してください。MinIOが必要なテストがあります。
-
-### コード品質
+### コード品質・ビルド
 
 ```sh
-make build         # ビルド
-make format-check  # フォーマットチェック
+make build                      # GleamをJavaScriptへコンパイル
+make format-check               # フォーマットチェック
+npx wrangler deploy --dry-run   # Workersバンドル・設定検証
 ```
 
 ## 設定
@@ -59,56 +49,55 @@ make format-check  # フォーマットチェック
   "link": "https://example.com",
   "output_file": "feed.xml",
   "max_items": 100,
+  "max_items_per_feed": 5,
+  "max_age_days": 7,
   "feeds": [
     "https://example.com/feed.xml",
-    "https://another.com/rss"
+    { "url": "https://github.com/org/repo/releases.atom", "prefix": "[releases]" }
   ]
 }
 ```
 
-### 環境変数
+### Workers設定（wrangler.jsonc）
 
-| 変数名 | 説明 | 例 |
-|--------|------|-----|
-| `PORT` | HTTPサーバーポート | `8080` |
-| `S3_ENDPOINT` | ストレージエンドポイント | `storage.googleapis.com` |
-| `S3_ACCESS_KEY` | アクセスキー | - |
-| `S3_SECRET_KEY` | シークレットキー | - |
-| `S3_BUCKET` | バケット名 | `my-bucket` |
-| `S3_USE_SSL` | SSL使用 | `true` / `false` |
+- `r2_buckets`: バインディング名`FEEDS`、バケット名`rss-yoriyori`
+- `triggers.crons`: `["*/10 * * * *"]`
+- `build.command`: `gleam build`
 
 ## デプロイ
 
-GitHub Actionsで自動デプロイ（mainブランチへのPR作成時）。
+`main`ブランチへのpushおよび`workflow_dispatch`で、GitHub Actions（`cloudflare/wrangler-action`）によりCloudflare Workersへ自動デプロイする（シークレット: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`）。
 
 ### インフラ構成
 
-- **Cloud Run**: アプリケーション実行
-- **Cloud Storage**: フィード保存（S3互換API）
-- **Cloud Scheduler**: 定期実行（毎時）
-- **Artifact Registry**: Dockerイメージ保存
-- **Workload Identity Federation**: GitHub Actions認証
+- **Cloudflare Workers**: HTTP配信（`fetch`）と定期集約（`scheduled`）
+- **Cloudflare R2**: 集約済み`feed.xml`の保存
+- **Cron Trigger**: 10分毎に全ソースを取得・統合
 
 ### 手動デプロイ
 
 ```sh
-make plan    # Terraform plan確認
-make deploy  # デプロイ（GitHub Actions経由推奨）
+make deploy  # npx wrangler deploy
 ```
 
 ## アーキテクチャ
 
 ```
-┌─────────────────┐     ┌─────────────────┐
-│ Cloud Scheduler │────▶│    Cloud Run    │
-└─────────────────┘     └────────┬────────┘
-                                 │
-                    ┌────────────┴────────────┐
-                    ▼                         ▼
-           ┌───────────────┐         ┌───────────────┐
-           │  外部フィード  │         │ Cloud Storage │
-           │  (RSS/Atom)   │         │  (feed.xml)   │
-           └───────────────┘         └───────────────┘
+┌──────────────────────────┐
+│  Cron Trigger (10分毎)   │
+└────────────┬─────────────┘
+             ▼
+┌──────────────────────────┐     ┌──────────────────────────┐
+│    Cloudflare Workers    │────▶│      外部フィード        │
+│  (worker/index.js +      │     │       (RSS / Atom)       │
+│   Gleam JSコア)          │     └──────────────────────────┘
+└────────────┬─────────────┘
+             │ put / get
+             ▼
+┌──────────────────────────┐
+│      Cloudflare R2       │
+│       (feed.xml)         │
+└──────────────────────────┘
 ```
 
 ## ドキュメント

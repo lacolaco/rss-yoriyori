@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rss-yoriyori",
+  "main": "worker/index.js",
+  "account_id": "1b603c7fcf83d8b1d0306c84390c854b",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "FEEDS",
+      "bucket_name": "rss-yoriyori"
+    }
+  ],
+  "build": {
+    "command": "gleam build"
+  }
+}

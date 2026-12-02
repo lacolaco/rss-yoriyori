@@ -1,0 +1,15 @@
+{
+  "name": "rss-yoriyori",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "gleam test && node --test test/worker.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1"
+  }
+}

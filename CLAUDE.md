@@ -88,138 +88,86 @@ CIは `make format-check` と `make test` の両方を実行する。ローカ�
 
 ## プロジェクト概要
 
-rss_yoriyoriはGleamで書かれたRSSフィードアグリゲーター。GleamはErlangとJavaScriptにコンパイルされる型安全な関数型言語。
+rss_yoriyoriはGleam（JavaScriptターゲット）で書かれたRSSフィードアグリゲーター。Cloudflare Workers上で動作し、Cron Triggerで外部フィードを取得・統合してR2へ保存し、HTTPリクエストに対して配信する。
 
 ## ビルドコマンド
 
 ```sh
-make build      # コンパイル
-make up        # 実行
-make test        # テスト実行（必須：Docker Compose経由）
-gleam docs build # ドキュメント生成
+make build        # GleamをJavaScriptへコンパイル
+make test         # GleamテストとWorkerテストを実行
+make format       # コードフォーマット
+make format-check # フォーマット確認
+make deploy       # Cloudflare Workersへデプロイ（npx wrangler deploy）
 ```
 
 ## テスト
 
-**重要: テストは必ず `make test` で実行すること。`gleam test` は使わない。**
+`make test`（`npm test`）で以下を順番に実行する。
 
-理由：
-- storage_testはMinIOが必要
-- Docker Compose経由で実行することで、MinIOが自動起動する
-- `gleam test` では環境変数がなく、storage_testが失敗する
+1. `gleam test`（JavaScriptターゲット、`gleeunit`フレームワーク、テスト関数は`_test`サフィックスが必須）
+2. `node --test test/worker.test.mjs`（Workerの`fetch`/`scheduled`ハンドラをインメモリR2と`fetch`スタブで検証）
 
-テストは`test/`ディレクトリに配置。gleeunitフレームワークを使用。テスト関数は`_test`サフィックスが必須。
+ローカル環境で`mise`を使う場合は`mise exec gleam@1.14.0 -- make test`のように実行する。
 
 ## プロジェクト構成
 
 ```
-├── src/                  # ソースコード
-│   ├── rss_yoriyori.gleam  # エントリーポイント
-│   ├── router.gleam        # HTTPルーティング
-│   ├── config.gleam        # 設定読み込み
-│   ├── feed/               # フィード処理
-│   │   ├── parser.gleam    # RSS/Atomパーサー
-│   │   ├── aggregator.gleam # フィード集約
-│   │   ├── generator.gleam # RSS生成
-│   │   └── types.gleam     # 型定義
-│   └── storage/
-│       └── s3.gleam        # S3互換ストレージ
-├── test/                 # テストコード
-├── terraform/            # GCPインフラ定義
-├── docs/                 # ドキュメント
-├── gleam.toml            # プロジェクト設定
-├── feeds.json            # フィード設定（Git管理）
-├── compose.yaml          # ローカル開発用
-└── Dockerfile            # 本番ビルド
+├── src/                      # Gleamソースコード（JSターゲット）
+│   ├── rss_yoriyori.gleam    # JS境界API（source_urls, build_feed, output_file）
+│   ├── config.gleam          # feeds.json文字列のパース
+│   └── feed/                 # フィード処理
+│       ├── parser.gleam      # RSS/Atomパーサー
+│       ├── aggregator.gleam  # フィード集約
+│       ├── generator.gleam   # RSS生成
+│       ├── date.gleam        # 日付処理
+│       ├── html.gleam        # HTMLタグ除去
+│       ├── xml.gleam         # XMLヘルパー
+│       └── types.gleam       # 型定義
+├── worker/
+│   └── index.js              # Cloudflare Workersエントリーポイント（fetch / scheduled）
+├── test/                     # GleamテストとWorkerテスト（worker.test.mjs）
+├── terraform/                # GCPインフラ定義（撤去予定のため残置）
+├── docs/                     # ドキュメント
+├── gleam.toml                # Gleamプロジェクト設定（target = "javascript"）
+├── package.json              # Node / Wrangler設定・テストスクリプト
+├── wrangler.jsonc            # Cloudflare Workers / R2 / Cron Trigger設定
+├── feeds.json                # フィード設定（Git管理）
+└── Makefile                  # コマンド統一
 ```
 
 ## Gleam言語
 
 詳細は [docs/gleam-tour.md](docs/gleam-tour.md) を参照。
 
-## Docker設定
-
-- mist HTTPサーバーはデフォルトで`127.0.0.1`にバインド
-- Docker対応には`mist.bind("0.0.0.0")`が必要
-- ビルダーとランタイムのErlangバージョンを一致させること
-
 ## 開発ワークフロー
 
 ### ローカル開発
 
 ```sh
-make up    # ビルド＆起動（Docker Compose）
-make down  # 停止
-make logs  # ログ表示
+npm ci
+make test
+npx wrangler deploy --dry-run
 ```
 
-### 本番デプロイ
+### IaC・デプロイ構成
 
-mainブランチへのPR作成時にデプロイワークフローが起動。production環境の承認後に実行される。
-
-```sh
-make plan    # Terraform plan確認（ローカル）
-```
-
-### IaC構成
-
-- `compose.yaml` - ローカル開発
-- `docker-bake.hcl` - 本番ビルド定義
+- `wrangler.jsonc` - Cloudflare Workers、R2バケット（`FEEDS`）、Cron Trigger（`*/10 * * * *`）設定
 - `Makefile` - コマンド統一
-- `.github/workflows/test.yml` - CI（テスト、lint、terraform plan）
-- `.github/workflows/deploy.yml` - CD（承認後デプロイ）
-- `terraform/` - GCPインフラ定義
+- `.github/workflows/test.yml` - CI（`make test`、`make format-check`、`terraform plan`）
+- `.github/workflows/deploy.yml` - CD（`main`へのpushまたは`workflow_dispatch`で`cloudflare/wrangler-action`を実行）
+- `terraform/` - 既存GCPインフラ定義（撤去作業まで変更しない）
 
 ### CI/CDフロー
 
-1. PRを作成 → test.yml（テスト、lint、terraform plan）
-2. CIパス → deploy.yml起動（production環境の承認待ち）
-3. 承認 → Docker build & push → terraform apply
-4. デプロイ完了 → PRマージ可能
-
-### アーキテクチャ制約
-
-- devcontainer: ARM (aarch64)
-- Cloud Run: AMD64 (x86_64)
-- ErlangはQEMUエミュレーション非対応 → ローカルからamd64ビルド不可
-- 本番デプロイはGitHub Actions（amd64ネイティブ）で実行
+1. PRを作成 → `test.yml`（`test`/`lint`/`terraform`ジョブ）
+2. `main`へマージ（または`workflow_dispatch`）→ `deploy.yml`がビルドしてCloudflare Workersへデプロイ
 
 ## ストレージ連携
 
-S3互換APIを使用してMinIO（ローカル）とGCS（本番）の両方に対応：
+Cloudflare R2バケット（バインディング名: `FEEDS`、バケット名: `rss-yoriyori`）を使用する。
 
-```gleam
-import storage/s3
-
-// 環境変数から設定を読み込み
-let assert Ok(config) = s3.config_from_env()
-
-// ファイルアップロード
-s3.put_object(config, "path/to/file.xml", content, "application/xml")
-
-// ファイル取得
-case s3.get_object(config, "path/to/file.xml") {
-  Ok(content) -> // ...
-  Error(s3.NotFoundError) -> // 404
-  Error(_) -> // その他エラー
-}
-```
-
-### 環境変数
-
-- `S3_ENDPOINT` - エンドポイント（例: `storage.googleapis.com`）
-- `S3_ACCESS_KEY` - アクセスキー
-- `S3_SECRET_KEY` - シークレットキー
-- `S3_BUCKET` - バケット名
-- `S3_USE_SSL` - SSL使用（`true` / `false`）
-
-### ローカル開発（MinIO）
-
-```sh
-make test  # MinIO起動 + テスト実行（Docker Compose経由）
-```
-
-Docker Compose内でテスト実行することで、`minio:9000`で簡単にアクセス可能。
+- `scheduled`ハンドラが10分毎のCron Triggerで全フィードを並列取得し、`build_feed`で統合したRSS XMLを`env.FEEDS.put(output_file, xml, { httpMetadata: { contentType: "application/rss+xml" } })`で保存する
+- `GET /feed.xml`ハンドラが`env.FEEDS.get(output_file)`で取得して配信する（未保存時は`404`）
 
 ## フィード設定
 
@@ -248,15 +196,13 @@ Docker Compose内でテスト実行することで、`minio:9000`で簡単にア
 | `{ "url": "...", "prefix": "[Custom]" }` | カスタム | `[Custom] Article` |
 | `{ "url": "...", "prefix": "" }` | なし | `Article` |
 
-## HTTPエンドポイント
+## エンドポイント・スケジュール
 
-- `GET /health` - ヘルスチェック
-- `GET /feed.xml` - 集約済みフィード配信（ストレージから取得）
-- `POST /aggregate` - フィード取得・統合・保存
+- `GET /health` - ヘルスチェック（`200 OK`）
+- `GET /feed.xml` - 集約済みフィード配信（R2から取得、未保存時は`404`）
+- Cron Trigger (`*/10 * * * *`) - 全ソースを並列取得・統合し、R2へ`feed.xml`を保存
 
 ## 本番環境
 
-- Cloud Run: `https://rss-yoriyori-hpos2m2qia-an.a.run.app`
-- カスタムドメイン: `https://rss-yoriyori.lacolaco.dev`
-- Scheduler: 10分毎に `/aggregate` 実行
+- Cloudflare Workers: `rss-yoriyori`（`workers_dev: true`、R2バケット: `rss-yoriyori`）
 

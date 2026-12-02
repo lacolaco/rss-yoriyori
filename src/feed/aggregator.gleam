@@ -1,130 +1,48 @@
 // feed/aggregator.gleam - フィード統合ロジック
 //
-// 複数のフィードを1つに統合し、ストレージにアップロード
+// 取得済みフィードをパースして1つのRSS XMLに統合
 
-import config.{type Config, type FeedSource}
+import config.{type FeedConfig, type FeedSource}
 import feed/date.{type Time}
 import feed/generator
 import feed/html
 import feed/parser
 import feed/types.{type Feed, type FeedItem, Feed, FeedItem}
-import gleam/http/request
-import gleam/httpc
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order
-import gleam/result
-import gleam/string
-import storage/s3
 
-/// 集約エラー
-pub type AggregateError {
-  FetchError(String)
-  ParseError(String)
-  StorageError(String)
-}
-
-/// 集約処理を実行
-pub fn run(config: Config) -> Result(String, AggregateError) {
-  let feed_config = config.feed
-
-  // 各ソースからフィードを取得・パース
+/// 取得済みフィード一覧をパース・統合し、RSS 2.0 XMLを生成する
+/// 取得失敗（Error）やパース失敗のソースはスキップする
+pub fn build(
+  config: FeedConfig,
+  fetched: List(#(FeedSource, Result(String, String))),
+) -> String {
   let feeds =
-    feed_config.feed_sources
-    |> list.filter_map(fn(source: FeedSource) {
-      case fetch_and_parse(source.url) {
-        Ok(feed) -> Ok(#(feed, source.prefix))
+    fetched
+    |> list.filter_map(fn(entry) {
+      let #(source, body_result) = entry
+      case body_result {
         Error(_) -> Error(Nil)
+        Ok(body) ->
+          case parser.parse(body) {
+            Ok(feed) -> Ok(#(feed, source.prefix))
+            Error(_) -> Error(Nil)
+          }
       }
     })
 
-  // threshold_date を計算
-  let threshold_date =
-    date.threshold_from_max_age_days(feed_config.max_age_days)
+  let threshold_date = date.threshold_from_max_age_days(config.max_age_days)
 
-  // フィードを統合
-  let merged =
-    merge_feeds(
-      feeds,
-      feed_config.title,
-      feed_config.link,
-      feed_config.max_items,
-      feed_config.max_items_per_feed,
-      threshold_date,
-    )
-
-  // RSS XMLを生成
-  let rss_xml = generator.to_rss(merged)
-
-  // ストレージにアップロード
-  use _ <- result.try(upload_to_storage(
-    config.storage,
-    feed_config.output_file,
-    rss_xml,
-  ))
-
-  Ok(rss_xml)
-}
-
-/// URLからフィードを取得してパース
-fn fetch_and_parse(url: String) -> Result(Feed, AggregateError) {
-  use body <- result.try(fetch_url(url))
-  case parser.parse(body) {
-    Ok(feed) -> Ok(feed)
-    Error(e) ->
-      Error(ParseError(
-        "Failed to parse " <> url <> ": " <> parse_error_to_string(e),
-      ))
-  }
-}
-
-/// URLからコンテンツを取得
-fn fetch_url(url: String) -> Result(String, AggregateError) {
-  case request.to(url) {
-    Error(_) -> Error(FetchError("Invalid URL: " <> url))
-    Ok(req) -> {
-      case httpc.send(req) {
-        Ok(response) ->
-          case response.status {
-            200 -> Ok(response.body)
-            status ->
-              Error(FetchError("HTTP " <> string.inspect(status) <> ": " <> url))
-          }
-        Error(_) -> Error(FetchError("Connection failed: " <> url))
-      }
-    }
-  }
-}
-
-/// ストレージにアップロード
-fn upload_to_storage(
-  storage_config: s3.StorageConfig,
-  output_file: String,
-  content: String,
-) -> Result(Nil, AggregateError) {
-  case
-    s3.put_object(storage_config, output_file, content, "application/rss+xml")
-  {
-    Ok(_) -> Ok(Nil)
-    Error(e) -> Error(StorageError(storage_error_to_string(e)))
-  }
-}
-
-/// ParseErrorを文字列に変換
-fn parse_error_to_string(e: parser.ParseError) -> String {
-  case e {
-    parser.InvalidXml(msg) -> "Invalid XML: " <> msg
-    parser.UnsupportedFormat(msg) -> "Unsupported format: " <> msg
-  }
-}
-
-/// StorageErrorを文字列に変換
-fn storage_error_to_string(e: s3.StorageError) -> String {
-  case e {
-    s3.ConnectionError(msg) -> "Connection error: " <> msg
-    s3.UploadError(msg) -> "Upload error: " <> msg
-    s3.NotFoundError -> "Object not found"
-  }
+  merge_feeds(
+    feeds,
+    config.title,
+    config.link,
+    config.max_items,
+    config.max_items_per_feed,
+    threshold_date,
+  )
+  |> generator.to_rss
 }
 
 /// 複数のフィードを1つに統合

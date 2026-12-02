@@ -1,5 +1,6 @@
 // aggregator_test.gleam - フィード統合ロジックのテスト
 
+import config.{FeedConfig, FeedSource}
 import feed/aggregator
 import feed/types.{type Feed, Feed, FeedItem}
 import gleam/list
@@ -432,4 +433,53 @@ pub fn merge_feeds_multiple_feeds_with_different_prefixes_test() {
   assert first.title == "[Blog A] Article A"
   // feed_bはprefix=Some("[custom]") → カスタムprefix
   assert second.title == "[custom] Article B"
+}
+
+// ----------------------------------------------------------------------------
+// build テスト
+// ----------------------------------------------------------------------------
+
+pub fn build_skips_fetch_and_parse_failures_and_generates_rss_test() {
+  let feed_config =
+    FeedConfig(
+      title: "Combined Feed",
+      link: "https://example.com",
+      output_file: "feed.xml",
+      max_items: 100,
+      max_items_per_feed: 10,
+      max_age_days: 0,
+      feed_sources: [
+        FeedSource(url: "https://a.example/rss", prefix: None),
+        FeedSource(url: "https://b.example/rss", prefix: Some("[B]")),
+        FeedSource(url: "https://c.example/rss", prefix: None),
+      ],
+    )
+
+  let valid_rss =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+    <rss version=\"2.0\">
+      <channel>
+        <title>Blog A</title>
+        <link>https://a.example</link>
+        <item>
+          <title>Valid Post</title>
+          <link>https://a.example/1</link>
+        </item>
+      </channel>
+    </rss>"
+
+  let fetched = [
+    #(FeedSource(url: "https://a.example/rss", prefix: None), Ok(valid_rss)),
+    #(
+      FeedSource(url: "https://b.example/rss", prefix: Some("[B]")),
+      Error("HTTP 500"),
+    ),
+    #(FeedSource(url: "https://c.example/rss", prefix: None), Ok("<invalid>")),
+  ]
+
+  let xml = aggregator.build(feed_config, fetched)
+
+  assert string.contains(xml, "<title>Combined Feed</title>")
+  assert string.contains(xml, "<title>[Blog A] Valid Post</title>")
+  assert string.contains(xml, "<link>https://a.example/1</link>")
 }

@@ -18,7 +18,7 @@ pub fn parse(children: List(XmlNode)) -> Feed {
     children
     |> list.filter_map(fn(node) {
       case node {
-        Element(t, entry_children) if t.name.local == "entry" ->
+        Element(name: "entry", children: entry_children, ..) ->
           Ok(parse_entry(entry_children))
         _ -> Error(Nil)
       }
@@ -54,8 +54,8 @@ fn get_link(children: List(XmlNode)) -> Result(String, Nil) {
   children
   |> list.find_map(fn(node) {
     case node {
-      Element(tag, _) if tag.name.local == "link" ->
-        xml.get_attribute(tag.attributes, "href")
+      Element(name: "link", attributes: attrs, ..) ->
+        xml.get_attribute(attrs, "href")
       _ -> Error(Nil)
     }
   })

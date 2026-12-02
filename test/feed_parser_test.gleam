@@ -3,6 +3,7 @@
 import feed/parser
 import feed/types.{Feed}
 import gleam/option.{None, Some}
+import gleam/string
 
 // ----------------------------------------------------------------------------
 // RSS 2.0 パーステスト
@@ -101,4 +102,43 @@ pub fn parse_invalid_xml_returns_error_test() {
 pub fn parse_non_feed_xml_returns_error_test() {
   let result = parser.parse("<html><body>Not a feed</body></html>")
   assert result != Ok(Feed(title: "", link: "", description: None, items: []))
+}
+
+pub fn parse_rss_large_description_test() {
+  let large_desc = string.repeat("a", 200_000)
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<rss version=\"2.0\">
+  <channel>
+    <title>Large Feed</title>
+    <link>https://example.com</link>
+    <item>
+      <title>Large Post</title>
+      <link>https://example.com/large</link>
+      <description>" <> large_desc <> "</description>
+    </item>
+  </channel>
+</rss>"
+
+  let assert Ok(feed) = parser.parse(xml)
+  let assert [item] = feed.items
+  assert item.description == Some(large_desc)
+}
+
+pub fn parse_atom_large_content_test() {
+  let large_content = string.repeat("b", 200_000)
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<feed xmlns=\"http://www.w3.org/2005/Atom\">
+  <title>Large Atom Feed</title>
+  <link href=\"https://example.com\"/>
+  <entry>
+    <title>Large Entry</title>
+    <link href=\"https://example.com/atom-large\"/>
+    <updated>2025-01-01T10:00:00Z</updated>
+    <content type=\"html\">" <> large_content <> "</content>
+  </entry>
+</feed>"
+
+  let assert Ok(feed) = parser.parse(xml)
+  let assert [entry] = feed.items
+  assert entry.description == Some(large_content)
 }
