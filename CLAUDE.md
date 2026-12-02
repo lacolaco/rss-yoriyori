@@ -126,7 +126,6 @@ make deploy       # Cloudflare Workersへデプロイ（npx wrangler deploy）
 ├── worker/
 │   └── index.js              # Cloudflare Workersエントリーポイント（fetch / scheduled）
 ├── test/                     # GleamテストとWorkerテスト（worker.test.mjs）
-├── terraform/                # GCPインフラ定義（撤去予定のため残置）
 ├── docs/                     # ドキュメント
 ├── gleam.toml                # Gleamプロジェクト設定（target = "javascript"）
 ├── package.json              # Node / Wrangler設定・テストスクリプト
@@ -153,13 +152,12 @@ npx wrangler deploy --dry-run
 
 - `wrangler.jsonc` - Cloudflare Workers、R2バケット（`FEEDS`）、Cron Trigger（`*/10 * * * *`）設定
 - `Makefile` - コマンド統一
-- `.github/workflows/test.yml` - CI（`make test`、`make format-check`、`terraform plan`）
+- `.github/workflows/test.yml` - CI（`make test`、`make format-check`）
 - `.github/workflows/deploy.yml` - CD（`main`へのpushまたは`workflow_dispatch`で`cloudflare/wrangler-action`を実行）
-- `terraform/` - 既存GCPインフラ定義（撤去作業まで変更しない）
 
 ### CI/CDフロー
 
-1. PRを作成 → `test.yml`（`test`/`lint`/`terraform`ジョブ）
+1. PRを作成 → `test.yml`（`test`/`lint`ジョブ）
 2. `main`へマージ（または`workflow_dispatch`）→ `deploy.yml`がビルドしてCloudflare Workersへデプロイ
 
 ## ストレージ連携
@@ -205,4 +203,4 @@ Cloudflare R2バケット（バインディング名: `FEEDS`、バケット名:
 ## 本番環境
 
 - Cloudflare Workers: `rss-yoriyori`（`workers_dev: true`、R2バケット: `rss-yoriyori`）
-
+- カスタムドメイン: `https://rss-yoriyori.lacolaco.dev/feed.xml`（Workers Custom Domain、`wrangler.jsonc`の`routes`で管理）

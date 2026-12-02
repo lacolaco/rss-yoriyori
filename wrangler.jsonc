@@ -5,6 +5,12 @@
   "account_id": "1b603c7fcf83d8b1d0306c84390c854b",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "rss-yoriyori.lacolaco.dev",
+      "custom_domain": true
+    }
+  ],
   "triggers": {
     "crons": ["*/10 * * * *"]
   },
