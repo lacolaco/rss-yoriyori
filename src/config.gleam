@@ -1,18 +1,11 @@
 // config.gleam - アプリケーション設定
 //
-// 起動時に1回だけ読み込む
-// - フィード設定: feeds.json（Gitで管理）
-// - ストレージ: 環境変数
+// feeds.json文字列のパースを担当
 
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import simplifile
-import storage/s3
-
-/// フィード設定ファイルのパス
-const feeds_file = "feeds.json"
 
 /// フィードソース（URLとオプションのprefix）
 pub type FeedSource {
@@ -32,26 +25,8 @@ pub type FeedConfig {
   )
 }
 
-/// アプリケーション設定
-pub type Config {
-  Config(feed: FeedConfig, storage: s3.StorageConfig)
-}
-
-/// 設定を読み込む
-pub fn load() -> Result(Config, String) {
-  use feed <- result.try(load_feed_config())
-  use storage <- result.try(s3.config_from_env())
-
-  Ok(Config(feed: feed, storage: storage))
-}
-
-/// feeds.jsonからフィード設定を読み込む
-fn load_feed_config() -> Result(FeedConfig, String) {
-  use content <- result.try(
-    simplifile.read(feeds_file)
-    |> result.replace_error("Failed to read " <> feeds_file),
-  )
-
+/// feeds.json文字列をパースしてFeedConfigを返す
+pub fn parse(json_str: String) -> Result(FeedConfig, String) {
   let decoder = {
     use title <- decode.field("title", decode.string)
     use link <- decode.field("link", decode.string)
@@ -74,8 +49,8 @@ fn load_feed_config() -> Result(FeedConfig, String) {
     ))
   }
 
-  json.parse(content, decoder)
-  |> result.replace_error("Failed to parse " <> feeds_file)
+  json.parse(json_str, decoder)
+  |> result.replace_error("Failed to parse feeds.json")
 }
 
 /// FeedSourceのデコーダー（文字列またはオブジェクト）

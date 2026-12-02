@@ -1,166 +1,58 @@
-import config
-import glacier
-import gleam/http
 import gleam/string
-import router
-import storage/s3
-import wisp/simulate
+import gleeunit
+import rss_yoriyori
 
 pub fn main() -> Nil {
-  glacier.main()
+  gleeunit.main()
 }
 
-/// テスト用の設定を作成
-fn test_config() -> config.Config {
-  config.Config(
-    feed: config.FeedConfig(
-      title: "Test Feed",
-      link: "https://example.com",
-      output_file: "feed.xml",
-      max_items: 100,
-      max_items_per_feed: 10,
-      max_age_days: 14,
-      feed_sources: [],
-    ),
-    storage: s3.StorageConfig(
-      endpoint: "localhost:9000",
-      access_key: "test",
-      secret_key: "test",
-      bucket_name: "test",
-      use_ssl: False,
-    ),
-  )
+const sample_feeds_json = "{
+  \"title\": \"Combined Feed\",
+  \"link\": \"https://example.com/feed.xml\",
+  \"output_file\": \"feed.xml\",
+  \"max_items\": 100,
+  \"max_items_per_feed\": 5,
+  \"max_age_days\": 0,
+  \"feeds\": [
+    \"https://a.example/rss\",
+    {\"url\": \"https://b.example/atom\", \"prefix\": \"[B]\"}
+  ]
+}"
+
+pub fn source_urls_returns_json_array_in_order_test() {
+  let result = rss_yoriyori.source_urls(sample_feeds_json)
+  assert result == Ok("[\"https://a.example/rss\",\"https://b.example/atom\"]")
 }
 
-// ----------------------------------------------------------------------------
-// GET /health
-// ----------------------------------------------------------------------------
-
-pub fn health_returns_ok_test() {
-  let request = simulate.request(http.Get, "/health")
-  let response = router.handle_request(request, test_config())
-
-  assert response.status == 200
-  assert simulate.read_body(response) == "OK"
+pub fn source_urls_invalid_json_returns_error_test() {
+  let result = rss_yoriyori.source_urls("{invalid")
+  assert result == Error("Failed to parse feeds.json")
 }
 
-pub fn health_rejects_post_test() {
-  let request = simulate.request(http.Post, "/health")
-  let response = router.handle_request(request, test_config())
-
-  assert response.status == 405
+pub fn output_file_returns_configured_output_file_test() {
+  let result = rss_yoriyori.output_file(sample_feeds_json)
+  assert result == Ok("feed.xml")
 }
 
-// ----------------------------------------------------------------------------
-// POST /aggregate
-// ----------------------------------------------------------------------------
-
-pub fn aggregate_with_empty_feeds_returns_rss_test() {
-  // フィードURLが空の場合、空のRSSを返す
-  let request = simulate.request(http.Post, "/aggregate")
-  let response = router.handle_request(request, test_config())
-
-  // ストレージ接続失敗で500（MinIOが起動していない場合）
-  // または200（MinIOが起動している場合）
-  // テスト環境依存なので、ステータスは確認しない
-  let body = simulate.read_body(response)
-  // エラーまたはRSSが返る
-  assert string.length(body) > 0
+pub fn output_file_invalid_json_returns_error_test() {
+  let result = rss_yoriyori.output_file("{invalid")
+  assert result == Error("Failed to parse feeds.json")
 }
 
-pub fn aggregate_rejects_get_test() {
-  let request = simulate.request(http.Get, "/aggregate")
-  let response = router.handle_request(request, test_config())
+pub fn build_feed_builds_rss_skipping_failed_sources_test() {
+  let valid_rss =
+    "<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?><rss version=\\\"2.0\\\"><channel><title>Blog A</title><link>https://a.example</link><item><title>Post A</title><link>https://a.example/1</link></item></channel></rss>"
+  let fetched_json =
+    "{\"https://a.example/rss\":\""
+    <> valid_rss
+    <> "\",\"https://b.example/atom\":null}"
 
-  assert response.status == 405
+  let assert Ok(xml) = rss_yoriyori.build_feed(sample_feeds_json, fetched_json)
+  assert string.contains(xml, "<title>Combined Feed</title>")
+  assert string.contains(xml, "<title>[Blog A] Post A</title>")
 }
 
-// ----------------------------------------------------------------------------
-// GET /feed.xml
-// ----------------------------------------------------------------------------
-
-pub fn feed_xml_rejects_post_test() {
-  let request = simulate.request(http.Post, "/feed.xml")
-  let response = router.handle_request(request, test_config())
-
-  assert response.status == 405
-}
-
-pub fn feed_xml_returns_error_when_storage_unavailable_test() {
-  // test_config()のストレージ設定は無効なため、500か404が返る
-  let request = simulate.request(http.Get, "/feed.xml")
-  let response = router.handle_request(request, test_config())
-
-  // ストレージ接続失敗で500
-  assert response.status == 500
-}
-
-pub fn feed_xml_returns_content_when_file_exists_test() {
-  // MinIO統合テスト（Docker Compose環境で実行）
-  let assert Ok(storage_config) = s3.config_from_env()
-  let config =
-    config.Config(
-      feed: config.FeedConfig(
-        title: "Test Feed",
-        link: "https://example.com",
-        output_file: "test/serve_feed.xml",
-        max_items: 100,
-        max_items_per_feed: 10,
-        max_age_days: 14,
-        feed_sources: [],
-      ),
-      storage: storage_config,
-    )
-
-  // まずファイルをアップロード
-  let xml_content =
-    "<?xml version=\"1.0\"?><rss><channel><title>Test</title></channel></rss>"
-  let assert Ok(Nil) =
-    s3.put_object(
-      storage_config,
-      "test/serve_feed.xml",
-      xml_content,
-      "application/rss+xml",
-    )
-
-  // /feed.xmlにアクセス
-  let request = simulate.request(http.Get, "/feed.xml")
-  let response = router.handle_request(request, config)
-
-  assert response.status == 200
-  assert simulate.read_body(response) == xml_content
-}
-
-pub fn feed_xml_returns_404_when_file_not_exists_test() {
-  // MinIO統合テスト（Docker Compose環境で実行）
-  let assert Ok(storage_config) = s3.config_from_env()
-  let config =
-    config.Config(
-      feed: config.FeedConfig(
-        title: "Test Feed",
-        link: "https://example.com",
-        output_file: "test/nonexistent_feed_12345.xml",
-        max_items: 100,
-        max_items_per_feed: 10,
-        max_age_days: 14,
-        feed_sources: [],
-      ),
-      storage: storage_config,
-    )
-
-  let request = simulate.request(http.Get, "/feed.xml")
-  let response = router.handle_request(request, config)
-
-  assert response.status == 404
-}
-
-// ----------------------------------------------------------------------------
-// 404
-// ----------------------------------------------------------------------------
-
-pub fn unknown_path_returns_404_test() {
-  let request = simulate.request(http.Get, "/unknown")
-  let response = router.handle_request(request, test_config())
-
-  assert response.status == 404
+pub fn build_feed_invalid_json_returns_error_test() {
+  let result = rss_yoriyori.build_feed(sample_feeds_json, "{invalid")
+  assert result == Error("Failed to parse fetched feeds JSON")
 }

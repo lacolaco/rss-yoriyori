@@ -53,3 +53,44 @@ pub fn feed_source_object_format_with_empty_prefix_test() {
   assert source.url == "https://example.com/feed.xml"
   assert source.prefix == Some("")
 }
+
+// ----------------------------------------------------------------------------
+// config.parse テスト
+// ----------------------------------------------------------------------------
+
+pub fn parse_valid_feeds_json_test() {
+  let json_string =
+    "{
+      \"title\": \"RSS Yoriyori\",
+      \"link\": \"https://example.com\",
+      \"output_file\": \"feed.xml\",
+      \"max_items\": 100,
+      \"max_items_per_feed\": 5,
+      \"max_age_days\": 7,
+      \"feeds\": [
+        \"https://example.com/feed.xml\",
+        {\"url\": \"https://github.com/org/repo/releases.atom\", \"prefix\": \"[releases]\"}
+      ]
+    }"
+
+  let assert Ok(cfg) = config.parse(json_string)
+  assert cfg.title == "RSS Yoriyori"
+  assert cfg.link == "https://example.com"
+  assert cfg.output_file == "feed.xml"
+  assert cfg.max_items == 100
+  assert cfg.max_items_per_feed == 5
+  assert cfg.max_age_days == 7
+  assert cfg.feed_sources
+    == [
+      config.FeedSource(url: "https://example.com/feed.xml", prefix: None),
+      config.FeedSource(
+        url: "https://github.com/org/repo/releases.atom",
+        prefix: Some("[releases]"),
+      ),
+    ]
+}
+
+pub fn parse_invalid_json_returns_error_test() {
+  let result = config.parse("{invalid")
+  assert result == Error("Failed to parse feeds.json")
+}

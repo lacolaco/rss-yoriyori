@@ -1,43 +1,55 @@
-// rss_yoriyori.gleam - アプリケーションのエントリーポイント
+// rss_yoriyori.gleam - JavaScript (Cloudflare Workers) 向けエントリーポイント
 
 import config
-import envoy
-import gleam/erlang/process
-import gleam/int
-import gleam/io
+import feed/aggregator
+import gleam/dict
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
-import mist
-import router
-import wisp
-import wisp/wisp_mist
 
-const default_port = 8080
+/// feeds.jsonの文字列からソースURL一覧をJSON配列文字列として返す
+pub fn source_urls(feeds_json: String) -> Result(String, String) {
+  use cfg <- result.try(config.parse(feeds_json))
 
-/// アプリケーションのエントリーポイント
-pub fn main() -> Nil {
-  wisp.configure_logger()
+  cfg.feed_sources
+  |> list.map(fn(source) { source.url })
+  |> json.array(json.string)
+  |> json.to_string
+  |> Ok
+}
 
-  // 起動時に設定を読み込み（フェイルファスト）
-  let assert Ok(app_config) = config.load()
+/// feeds.jsonと取得結果JSON（url -> bodyまたはnull）からRSS XMLを生成して返す
+pub fn build_feed(
+  feeds_json: String,
+  fetched_json: String,
+) -> Result(String, String) {
+  use cfg <- result.try(config.parse(feeds_json))
+  use fetched_map <- result.try(
+    json.parse(
+      fetched_json,
+      decode.dict(decode.string, decode.optional(decode.string)),
+    )
+    |> result.replace_error("Failed to parse fetched feeds JSON"),
+  )
 
-  let port =
-    envoy.get("PORT")
-    |> result.try(int.parse)
-    |> result.unwrap(default_port)
+  let fetched =
+    cfg.feed_sources
+    |> list.map(fn(source) {
+      let body_result = case dict.get(fetched_map, source.url) {
+        Ok(Some(body)) -> Ok(body)
+        Ok(None) -> Error("Fetch failed")
+        Error(Nil) -> Error("Missing fetch result")
+      }
+      #(source, body_result)
+    })
 
-  let secret_key_base = wisp.random_string(64)
+  Ok(aggregator.build(cfg, fetched))
+}
 
-  // クロージャで設定をキャプチャ
-  let handler = fn(req) { router.handle_request(req, app_config) }
-
-  let assert Ok(_) =
-    wisp_mist.handler(handler, secret_key_base)
-    |> mist.new
-    |> mist.bind("0.0.0.0")
-    |> mist.port(port)
-    |> mist.start
-
-  io.println("Server started on port " <> int.to_string(port))
-
-  process.sleep_forever()
+/// feeds.jsonの文字列からoutput_fileを返す
+pub fn output_file(feeds_json: String) -> Result(String, String) {
+  use cfg <- result.try(config.parse(feeds_json))
+  Ok(cfg.output_file)
 }
